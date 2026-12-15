@@ -2,6 +2,21 @@
 
 All notable changes to this project are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [semantic versioning](https://semver.org/).
 
+## [1.2.0] - 2026-12-15
+
+Shading the map with your own data now works from an embedding page, and the map can be embedded on its own.
+
+### Fixed
+- **Shading sent with the `choropleth` command vanished.** The colours faded in, then cleared as soon as the fade finished, because the map still thought no layer was on. They now stay.
+- **A theme change broke imported data.** Switching to light or dark with imported data on threw an error and left the old colours. Custom shading now redraws in the new theme.
+- **Shading over a data layer mixed the two.** Countries you didn't list kept the layer's colours. They now go back to the plain land colour.
+- **A layer button stayed lit** after importing data.
+
+### Added
+- `?embed=compact` shows only the map and its legend, for pages that embed it.
+- The `choropleth` command takes an optional `title` (shows a legend), `low` and `high` words for the legend's ends, and `tips`, text shown after a country's name on hover. Imported files get the same hover text, with each country's value.
+- Smoke tests for the message API's shading, imported data through a theme change and the compact embed.
+
 ## [1.1.0] - 2026-11-27
 
 Every data layer works again, the map is usable on phones, and the repo has the full set of files.

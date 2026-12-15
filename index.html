@@ -2,6 +2,10 @@
 <html lang="en-GB" data-theme="auto">
 <head>
 <meta charset="UTF-8">
+<script>
+/* ?embed=compact shows only the map and its legend, for embedding in another page */
+if(new URLSearchParams(location.search).get('embed')==='compact') document.documentElement.classList.add('compact');
+</script>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="description" content="Interactive world map with population, GDP, HDI, CO₂, life expectancy and internet data for 172 countries.">
 <meta name="author" content="Shaz Moghaddam">
@@ -139,6 +143,10 @@ body{background:var(--bg);font-family:-apple-system,"Segoe UI",system-ui,sans-se
   box-shadow:0 8px 40px var(--shad),0 2px 8px var(--shad2),0 0 0 1px var(--panel-b);
   background:var(--ocean);cursor:grab;user-select:none;touch-action:none}
 .mo:active{cursor:grabbing}
+/* Compact embed: just the map and its legend */
+.compact .toolbar,.compact .ctrl-bar,.compact .site-footer,.compact #mm,.compact .dbl-hint{display:none}
+.compact .page{padding:0;gap:8px}
+.compact .mo{border-radius:0;box-shadow:none}
 /* Shimmer sweep on first load */
 @keyframes mapShimmer{
   0%{opacity:1;background-position:200% 0}
@@ -977,6 +985,8 @@ const LIFEEXP={'AFG':65,'ALB':78,'DZA':77,'AGO':62,'ARG':77,'ARM':75,'AUS':83,'A
 const INTERNET={'AFG':18,'ALB':79,'DZA':72,'AGO':36,'ARG':87,'ARM':81,'AUS':92,'AUT':93,'AZE':84,'BGD':44,'BLR':83,'BEL':93,'BLZ':57,'BEN':32,'BTN':72,'BOL':73,'BIH':80,'BWA':67,'BRA':81,'BRN':98,'BGR':80,'BFA':22,'BDI':6,'KHM':53,'CMR':36,'CAN':93,'CAF':7,'TCD':8,'CHL':90,'CHN':74,'COL':77,'COD':8,'COG':26,'CRI':85,'CIV':36,'HRV':82,'CUB':68,'CYP':90,'CZE':87,'DNK':99,'DJI':61,'DOM':79,'ECU':81,'EGY':72,'SLV':60,'GNQ':26,'ERI':8,'EST':92,'SWZ':47,'ETH':24,'FIN':93,'FRA':85,'GAB':62,'GMB':28,'GEO':77,'DEU':92,'GHA':54,'GRC':80,'GTM':56,'GIN':26,'GNB':25,'GUY':67,'HTI':35,'HND':44,'HUN':89,'ISL':99,'IND':46,'IDN':62,'IRN':79,'IRQ':75,'IRL':93,'ISR':90,'ITA':78,'JPN':93,'JOR':83,'KAZ':82,'KEN':41,'PRK':0,'KOR':98,'KWT':99,'KGZ':73,'LAO':49,'LVA':88,'LBN':84,'LSO':34,'LBR':27,'LBY':46,'LTU':85,'LUX':99,'MDG':21,'MWI':14,'MYS':91,'MDV':80,'MLI':28,'MLT':90,'MRT':22,'MUS':65,'MEX':76,'MDA':77,'MNG':78,'MNE':79,'MAR':88,'MOZ':24,'MMR':41,'NAM':63,'NPL':47,'NLD':95,'NZL':92,'NIC':53,'NER':16,'NGA':55,'MKD':83,'NOR':98,'OMN':96,'PAK':36,'PAN':66,'PNG':28,'PRY':73,'PER':71,'PHL':73,'POL':85,'PRT':82,'QAT':100,'ROU':84,'RUS':88,'RWA':30,'SAU':98,'SEN':46,'SRB':80,'SLE':24,'SVK':87,'SVN':86,'SOM':18,'ZAF':72,'SSD':8,'ESP':93,'LKA':53,'SDN':30,'SUR':68,'SWE':95,'CHE':96,'SYR':33,'TJK':36,'TZA':32,'THA':81,'TLS':27,'TGO':29,'TTO':79,'TUN':69,'TUR':85,'TKM':34,'UGA':27,'UKR':79,'ARE':100,'GBR':97,'USA':92,'URY':90,'UZB':77,'VEN':72,'VNM':73,'YEM':24,'ZMB':18,'ZWE':34};
 
 let activeMode='default', animRaf=null, curFills={};
+/* Colours and hover text for a custom layer (imported data or the embed API's choropleth) */
+let customFills={}, customTips={};
 
 function getLandColor(){
   return getComputedStyle(document.documentElement).getPropertyValue('--land').trim()||'#bec9d6';
@@ -984,6 +994,7 @@ function getLandColor(){
 function computeTargetFills(modeKey){
   const m=MODES[modeKey],fills={};
   if(modeKey==='default'){DATA.forEach(c=>{fills[c.i3]='';});return fills;}
+  if(modeKey==='__custom__'){DATA.forEach(c=>{fills[c.i3]=customFills[c.i3]||'';});return fills;}
   DATA.forEach(c=>{const v=m.get(c);fills[c.i3]=(v!=null)?colorScale(m.stops,m.norm(v,m.lo,m.hi)):NO_DATA_COLOR;});
   return fills;
 }
@@ -1393,6 +1404,7 @@ landG.addEventListener('mouseover',e=>{
   const m=MODES[activeMode];
   let extra='';
   if(m&&m.get){ const v=m.get(c); if(v!=null) extra=' \u00b7 '+m.fmt(v); }
+  else if(activeMode==='__custom__'&&customTips[c.i3]) extra=' \u00b7 '+customTips[c.i3];
   tip.textContent=flag(c.i)+' '+c.n+extra;
   tip.classList.add('show');
 });
@@ -1708,19 +1720,28 @@ window.WorldMap={
   clearFilter,
   browseNext,
   browsePrev,
-  choropleth(vals,lo='#bec9d6',hi='#2a6090'){
+  /* Shade countries by your own values (0 to 1), from lo to hi. Countries left out keep the land colour.
+   * opts: title for the legend, low and high for its ends, and tips: {ISO: text} for the hover text. */
+  choropleth(vals,lo='#bec9d6',hi='#2a6090',opts={}){
     const p=n=>[parseInt(n.slice(1,3),16),parseInt(n.slice(3,5),16),parseInt(n.slice(5,7),16)];
     const lerp=(a,b,t)=>{
       const[ar,ag,ab]=p(a),[br,bg,bb]=p(b);
       return`rgb(${(ar+(br-ar)*t)|0},${(ag+(bg-ag)*t)|0},${(ab+(bb-ab)*t)|0})`;
     };
-    const tgt={};
-    Object.entries(vals).forEach(([iso,v])=>{
-      if(pMap[iso.toUpperCase()]) tgt[iso.toUpperCase()]=lerp(lo,hi,Math.min(1,Math.max(0,v)));
+    customFills={}; customTips={};
+    Object.entries(vals||{}).forEach(([iso,v])=>{
+      const k=String(iso).toUpperCase();
+      if(pMap[k]&&Number.isFinite(+v)) customFills[k]=lerp(lo,hi,Math.min(1,Math.max(0,+v)));
     });
-    animateFills(tgt);
+    Object.entries(opts.tips||{}).forEach(([iso,t])=>{ customTips[String(iso).toUpperCase()]=String(t); });
+    /* A custom layer, so the fade keeps its colours and a theme change redraws them */
+    activeMode='__custom__';
+    document.querySelectorAll('.p[data-mode]').forEach(b=>b.classList.remove('on'));
+    animateFills(computeTargetFills('__custom__'));
+    showCustomLegend(opts,lo,hi);
   },
   resetColors(){
+    customFills={}; customTips={};
     activeMode='default';
     document.querySelectorAll('.p[data-mode]').forEach(b=>b.classList.toggle('on',b.dataset.mode==='default'));
     animateFills(computeTargetFills('default'));
@@ -1762,7 +1783,8 @@ if ('IntersectionObserver' in window) {
  *   {type:'clearFilter'}                                                        *
  *   {type:'setTheme', theme:'dark'}                                            *
  *   {type:'reset'}                                                             *
- *   {type:'choropleth', values:{USA:0.8}, lo:'#fff', hi:'#00f'}               *
+ *   {type:'choropleth', values:{USA:0.8}, lo:'#fff', hi:'#00f',               *
+ *    title:'Legend title', low:'Fewer', high:'More', tips:{USA:'12 films'}}    *
  *   {type:'resetColors'}                                                       *
  * Events (iframe → parent):                                                    *
  *   {type:'ready'}                                                             *
@@ -1785,7 +1807,7 @@ window.addEventListener('message', e => {
     case 'clearFilter': clearFilter(); break;
     case 'setTheme':    setTheme(d.theme); break;
     case 'reset':       WorldMap.reset(); break;
-    case 'choropleth':  WorldMap.choropleth(d.values, d.lo, d.hi); break;
+    case 'choropleth':  WorldMap.choropleth(d.values, d.lo, d.hi, { title: d.title, low: d.low, high: d.high, tips: d.tips }); break;
     case 'resetColors': WorldMap.resetColors(); break;
   }
 });
@@ -1823,6 +1845,28 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && document.getElementById('embed-modal').classList.contains('open'))
     closeEmbed();
 });
+
+/* -- Legend for a custom layer ---------------------------------------------- *
+ * Shown when there's a title. Ticks are evenly spaced labels: given, or low and high. */
+function showCustomLegend(opts,lo,hi){
+  const leg=document.getElementById('legend');
+  if(!opts||!opts.title){ leg.classList.remove('vis'); return; }
+  document.getElementById('leg-title').textContent=opts.title;
+  document.getElementById('leg-unit').textContent=opts.unit||'';
+  document.getElementById('leg-bar').style.background=gradientCSS([lo,hi]);
+  const ticks=opts.ticks||[opts.low,opts.high].filter(t=>t!=null);
+  const tEl=document.getElementById('leg-ticks'); tEl.innerHTML='';
+  ticks.forEach((t,i)=>{
+    const s=document.createElement('span'); s.className='leg-tick'; s.textContent=t;
+    const at=ticks.length>1?i/(ticks.length-1):0;
+    s.style.left=(at*100)+'%';
+    s.style.transform=at===0?'none':at===1?'translateX(-100%)':'translateX(-50%)';
+    tEl.appendChild(s);
+  });
+  document.getElementById('leg-val').textContent='';
+  document.getElementById('leg-marker').style.display='none';
+  leg.classList.add('vis');
+}
 
 /* -- CSV / JSON choropleth import ------------------------------------------- */
 function showToast(msg, sub='', duration=3500) {
@@ -1886,29 +1930,12 @@ function parseAndApply(text, filename) {
   const normed  = {};
   validEntries.forEach(([iso,v]) => { normed[iso] = (v - minVal) / range; });
 
-  // Reset choropleth mode buttons (this is a custom layer)
-  document.querySelectorAll('.mb').forEach(b => b.classList.remove('on'));
-  activeMode = '__custom__';
-
-  WorldMap.choropleth(normed, '#c6dbef', '#084594');
-
-  // Show custom legend
   const label = filename.replace(/\.(csv|json)$/i,'');
-  document.getElementById('leg-title').textContent = label;
-  document.getElementById('leg-unit').textContent  =
-    'Range: '+minVal.toFixed(2)+' \u2013 '+maxVal.toFixed(2);
-  document.getElementById('leg-bar').style.background = gradientCSS(['#c6dbef','#084594']);
-  const tEl = document.getElementById('leg-ticks'); tEl.innerHTML = '';
-  [minVal, (minVal+maxVal)/2, maxVal].forEach((v,i)=>{
-    const s=document.createElement('span'); s.className='leg-tick';
-    s.textContent=v.toFixed(2);
-    s.style.left=(i*50)+'%';
-    s.style.transform=i===0?'none':i===2?'translateX(-100%)':'translateX(-50%)';
-    tEl.appendChild(s);
+  WorldMap.choropleth(normed, '#c6dbef', '#084594', {
+    title: label, unit: 'Range: '+minVal.toFixed(2)+' \u2013 '+maxVal.toFixed(2),
+    ticks: [minVal, (minVal+maxVal)/2, maxVal].map(v=>v.toFixed(2)),
+    tips: Object.fromEntries(validEntries.map(([iso,v])=>[iso, String(v)])),
   });
-  document.getElementById('leg-val').textContent='';
-  document.getElementById('legend').classList.add('vis');
-  document.getElementById('leg-marker').style.display='none';
 
   showToast('\u2713 Imported: '+label,
             validEntries.length+' of '+Object.keys(raw).length+' countries matched');

@@ -127,3 +127,66 @@ test('importing a CSV colours the matching countries', async () => {
   assert.deepEqual(errors, []);
   await context.close();
 });
+
+/** Open the map inside a parent page, as a site embedding it would */
+async function embed(query = '') {
+  const context = await browser.newContext({ viewport: { width: 1000, height: 800 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.setContent(`<iframe src="${base}/index.html${query}" style="width:960px;height:640px;border:0"></iframe>`);
+  const frame = page.frames()[1];
+  await frame.waitForSelector('#wm .land');
+  await page.waitForTimeout(800);
+  const send = msg => page.evaluate(m => document.querySelector('iframe').contentWindow.postMessage(m, '*'), msg);
+  const fill = iso => frame.$eval(`#wm .land[data-iso="${iso}"]`, el => el.style.fill);
+  return { page, frame, send, fill, errors, context };
+}
+
+test('shading sent by the embedding page stays, through a theme change', async () => {
+  // Opened with a data layer on, so we also check the shading replaces it
+  const { frame, send, fill, errors, context } = await embed('?layer=hdi');
+  await send({ type: 'choropleth', values: { GBR: 1, FRA: 0.5 }, lo: '#ffffff', hi: '#0000ff',
+    title: 'My data', low: 'Fewer', high: 'More', tips: { GBR: '12 films' } });
+  await frame.waitForTimeout(900);              // after the fade has finished
+  assert.equal(await fill('GBR'), 'rgb(0, 0, 255)');
+  assert.equal(await fill('FRA'), 'rgb(127, 127, 255)');
+  assert.equal(await fill('DEU'), '', 'countries left out go back to the land colour');
+  assert.equal(await frame.textContent('#leg-title'), 'My data');
+  assert.deepEqual(await frame.$$eval('.leg-tick', ts => ts.map(t => t.textContent)), ['Fewer', 'More']);
+  assert.equal(await frame.$$eval('.p[data-mode].on', bs => bs.length), 0, 'no layer button stays on');
+  await frame.hover('#wm .land[data-iso="GBR"]');
+  assert.match(await frame.textContent('#tip'), /United Kingdom · 12 films/);
+  await send({ type: 'setTheme', theme: 'dark' });
+  await frame.waitForTimeout(700);
+  assert.equal(await fill('GBR'), 'rgb(0, 0, 255)');
+  await send({ type: 'resetColors' });
+  await frame.waitForTimeout(700);
+  assert.equal(await fill('GBR'), '');
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test('imported data stays through a theme change', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'wm-'));
+  const file = join(dir, 'my-data.csv');
+  await writeFile(file, 'ISO3,Value\nGBR,10\nFRA,20\nDEU,30\n');
+  const { page, errors, context } = await open();
+  await page.setInputFiles('input[type="file"]', file);
+  await page.waitForTimeout(900);
+  await page.click('#tb-dark');
+  await page.waitForTimeout(700);
+  assert.notEqual(await page.$eval('#wm .land[data-iso="DEU"]', el => el.style.fill), '');
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test('?embed=compact shows only the map and its legend', async () => {
+  const { frame, errors, context } = await embed('?embed=compact');
+  for (const hidden of ['.toolbar', '.ctrl-bar', '.site-footer']) {
+    assert.equal(await frame.isVisible(hidden), false, `${hidden} is hidden`);
+  }
+  assert.equal(await frame.isVisible('#mo'), true);
+  assert.deepEqual(errors, []);
+  await context.close();
+});

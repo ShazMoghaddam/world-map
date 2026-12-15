@@ -25,7 +25,7 @@ An interactive world map in a single HTML file. Explore six data layers for 172 
 - **Filter by region** (Africa, Asia, Europe, North America, South America, Oceania) **or group** (EU, G20, NATO, ASEAN, BRICS+, OPEC).
 - **Your own data.** Drop a CSV or JSON file on the map to colour it by any value.
 - **Shareable links.** The selected country and layer live in the URL, for example `?c=GBR&layer=hdi`.
-- **Embeddable**, with a message API so the page around it can control the map.
+- **Embeddable**, with a message API so the page around it can control and shade the map, and a compact view that shows only the map.
 - **Works everywhere:** zoom and pan with mouse, trackpad, touch or keyboard; light, dark or automatic theme.
 
 ## Screenshots
@@ -99,6 +99,13 @@ Click **Embed** in the footer to copy an iframe for the current view:
   title="World Map" loading="lazy"></iframe>
 ```
 
+Add `embed=compact` to show only the map and its legend, without the search, layer and filter rows or the footer. It suits a page that shades the map with its own data:
+
+```html
+<iframe src="https://shazmoghaddam.github.io/world-map/?embed=compact"
+  width="100%" height="460" style="border:none" title="World Map" loading="lazy"></iframe>
+```
+
 ### Control it from your page
 
 Send messages to the iframe. Only the page that embeds the map can control it.
@@ -118,7 +125,24 @@ window.addEventListener('message', e => {
 });
 ```
 
-The map also sends `ready` when it loads and `countryDeselected` when the panel closes. Other commands: `flyTo`, `clearFilter`, `choropleth` (your own `values`, plus `lo` and `hi` colours) and `resetColors`.
+The map also sends `ready` when it loads and `countryDeselected` when the panel closes. Other commands: `flyTo`, `clearFilter`, `choropleth` and `resetColors`.
+
+### Shade it with your own data
+
+`choropleth` colours each country you list between two colours, from `lo` at 0 to `hi` at 1. Countries you leave out keep the plain land colour, and the shading stays when the theme changes. `resetColors` clears it.
+
+```js
+map.postMessage({
+  type: 'choropleth',
+  values: { USA: 1, GBR: 0.68, IRN: 0.34 },   // ISO 3166 alpha-3 codes, each 0 to 1
+  lo: '#EDE6F7', hi: '#4B2AA8',               // hex colours (defaults: grey-blue to blue)
+  title: 'Films, books and artists',          // optional: shows a legend with this title
+  low: 'Fewer', high: 'More',                 // optional: words at each end of the legend
+  tips: { USA: '124', GBR: '57', IRN: '14' }, // optional: text after the name on hover
+}, '*');
+```
+
+Values are scaled for you only when you import a file. When you send them, scale them to 0 to 1 yourself, for example dividing by the largest. A square root first (`Math.sqrt(v) / Math.sqrt(max)`) keeps one big country from washing out the rest.
 
 If the map runs on the same site as your page, you can also call `contentWindow.WorldMap` directly (`select`, `flyTo`, `zoomToFit`, `setMode`, `setFilter`, `clearFilter`, `reset`, `setTheme`, `onSelect`).
 
